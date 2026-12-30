@@ -9,10 +9,10 @@ export function buildLaunch(o: {
   passthrough: string[];
   agentShimBin: string;
   waitForPool?: boolean;
-  // The account was chosen explicitly: launch its identity, not the pool.
-  pinned?: boolean;
+  // Config dir of the pinned identity. Set, claude runs directly, without agent-shim's proxy.
+  pinnedDir?: string;
 }): Launch {
-  const { lane, agent, account, passthrough, agentShimBin, waitForPool, pinned } = o;
+  const { lane, agent, account, passthrough, agentShimBin, waitForPool, pinnedDir } = o;
 
   if (agent === "opencode") {
     if (!lane) throw new Error("no lane for this folder");
@@ -33,8 +33,8 @@ export function buildLaunch(o: {
         ? ["--settings", JSON.stringify({ enabledMcpjsonServers: lane.mcpApprove })]
         : [];
 
-  if (account.kind === "subscription" && pinned) {
-    return { cmd: agentShimBin, args: ["run", "@" + account.identity, "--no-pause", ...settings, ...passthrough], env: {} };
+  if (account.kind === "subscription" && pinnedDir !== undefined) {
+    return { cmd: "claude", args: [...settings, ...passthrough], env: { CLAUDE_CONFIG_DIR: pinnedDir } };
   }
   if (account.kind === "subscription") {
     if (!lane) throw new Error("no lane for this folder");
@@ -50,4 +50,18 @@ export function buildLaunch(o: {
     args: [...settings, ...passthrough],
     env: { CLAUDE_CONFIG_DIR: account.configDir },
   };
+}
+
+// A claude started from inside an agent-shim session would inherit that session's proxy.
+// Without the marker the proxy is the user's own, so it stays.
+export function directEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env.AGENT_SHIM_INJECTED === undefined) return env;
+  const {
+    HTTPS_PROXY: _proxy,
+    ANTHROPIC_CUSTOM_HEADERS: _headers,
+    CLAUDE_CODE_GATEWAY_HINT_HEADERS: _hints,
+    AGENT_SHIM_INJECTED: _marker,
+    ...rest
+  } = env;
+  return rest;
 }

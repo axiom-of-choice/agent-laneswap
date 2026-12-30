@@ -137,9 +137,10 @@ describe("resume", () => {
     const spawn = fakeSpawn();
     const p = prompts({ pickAccount: vi.fn(async () => "alpha") });
     expect(await resume(req({ spawn: spawn as never, prompts: p }), quiet)).toBe(0);
-    const [cmd, args, opts] = spawn.mock.calls[0] as unknown as [string, string[], { cwd: string }];
-    expect(cmd).toBe("agent-shim");
-    expect(args).toEqual(expect.arrayContaining(["@alpha", "--resume", ID]));
+    const [cmd, args, opts] = spawn.mock.calls[0] as unknown as [string, string[], { cwd: string; env: NodeJS.ProcessEnv }];
+    expect(cmd).toBe("claude");
+    expect(args).toEqual(["--resume", ID]);
+    expect(opts.env.CLAUDE_CONFIG_DIR).toBe(path.join(home, "ids", "alpha"));
     expect(opts.cwd).toBe(proj);
     expect(p.askFolder).not.toHaveBeenCalled();
     const log = fs.readFileSync(path.join(stateDir, "launches.jsonl"), "utf8");
@@ -190,7 +191,9 @@ describe("resume", () => {
     const spawn = fakeSpawn();
     await resume(req({ account: "bravo", prompts: p, spawn: spawn as never }), quiet);
     expect(p.pickAccount).not.toHaveBeenCalled();
-    expect((spawn.mock.calls[0] as unknown as [string, string[]])[1]).toContain("@bravo");
+    const [cmd, args, opts] = spawn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect([cmd, args]).toEqual(["claude", ["--resume", ID]]);
+    expect(opts.env.CLAUDE_CONFIG_DIR).toBe(path.join(home, "ids", "bravo"));
   });
 
   it("filters by text before asking", async () => {

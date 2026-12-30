@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLaunch } from "../src/launch/build.js";
+import { buildLaunch, directEnv } from "../src/launch/build.js";
 import type { ResolvedLane } from "../src/compile/types.js";
 
 const base: ResolvedLane = {
@@ -23,20 +23,21 @@ describe("buildLaunch", () => {
     });
   });
 
-  it("pinned subscription launches its identity, not the pool", () => {
-    expect(buildLaunch({ ...common, lane: base, agent: "claude", account: sub, pinned: true })).toEqual({
-      cmd: "/bin/agent-shim",
-      args: ["run", "@i1", "--no-pause", "-p", "hi"],
-      env: {},
-    });
+  it("pinned subscription runs claude directly in its identity folder", () => {
+    for (const lane of [base, undefined]) {
+      expect(buildLaunch({ ...common, lane, agent: "claude", account: sub, pinnedDir: "/ids/i1" })).toEqual({
+        cmd: "claude",
+        args: ["-p", "hi"],
+        env: { CLAUDE_CONFIG_DIR: "/ids/i1" },
+      });
+    }
   });
 
-  it("pinned subscription launches without a lane", () => {
-    expect(buildLaunch({ ...common, lane: undefined, agent: "claude", account: sub, pinned: true })).toEqual({
-      cmd: "/bin/agent-shim",
-      args: ["run", "@i1", "--no-pause", "-p", "hi"],
-      env: {},
-    });
+  it("pinned subscription keeps --settings for approved MCP servers", () => {
+    const lane = { ...base, mcpApprove: "all" as const };
+    expect(buildLaunch({ ...common, lane, agent: "claude", account: sub, pinnedDir: "/ids/i1" }).args).toEqual([
+      "--settings", '{"enableAllProjectMcpServers":true}', "-p", "hi",
+    ]);
   });
 
   it("pool launch without a lane throws", () => {
@@ -46,7 +47,9 @@ describe("buildLaunch", () => {
   });
 
   it("pinned profile still uses CLAUDE_CONFIG_DIR", () => {
-    expect(buildLaunch({ ...common, lane: base, agent: "claude", account: prof, pinned: true }).cmd).toBe("claude");
+    expect(buildLaunch({ ...common, lane: base, agent: "claude", account: prof, pinnedDir: "/ids/i1" }).env).toEqual({
+      CLAUDE_CONFIG_DIR: "/p/acme",
+    });
   });
 
   it("waitForPool adds --wait right after --no-pause, only for a subscription", () => {
@@ -111,5 +114,24 @@ describe("buildLaunch", () => {
     expect(() => buildLaunch({ ...common, lane, agent: "claude", account: sub })).toThrow(
       "lane acme has no pool",
     );
+  });
+});
+
+describe("directEnv", () => {
+  const inherited = {
+    PATH: "/bin",
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    ANTHROPIC_CUSTOM_HEADERS: "x: 1",
+    CLAUDE_CODE_GATEWAY_HINT_HEADERS: "1",
+  };
+
+  it("drops agent-shim's proxy variables inside an agent-shim session", () => {
+    const env = { ...inherited, AGENT_SHIM_INJECTED: "1" };
+    expect(directEnv(env)).toEqual({ PATH: "/bin" });
+    expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:1");
+  });
+
+  it("keeps the user's own proxy outside agent-shim", () => {
+    expect(directEnv(inherited)).toEqual(inherited);
   });
 });
