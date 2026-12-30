@@ -265,7 +265,7 @@ describe("devices and missing folders (T6.5)", () => {
       agent: "claude",
       accountIndex: 1,
       passthrough: [],
-      makeRunner: () => fakeRunner({}),
+      makeRunner: () => fakeRunner({ "identity list --json": identities(["alpha"]) }),
     });
     expect(out.exitCode).toBe(0);
     expect(out.lines.join("\n")).toContain("alpha");
