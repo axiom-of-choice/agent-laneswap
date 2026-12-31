@@ -2,7 +2,7 @@ import { type ChildProcess, type SpawnOptions, spawn as nodeSpawn } from "node:c
 import fs from "node:fs";
 import os from "node:os";
 import type { ResolvedAccount, ResolvedLane } from "../compile/types.js";
-import { buildLaunch, type Launch } from "../launch/build.js";
+import { buildLaunch, directEnv, type Launch } from "../launch/build.js";
 import { type AccountOption, type Decision, decideAccount, pickWithoutProbe } from "../launch/choose.js";
 import { type Spend, spendFor } from "../budget/spend.js";
 import { identityDirectories } from "../handoff/hooks.js";
@@ -52,6 +52,13 @@ export function describeCommand(l: Launch): string {
   return [...env, l.cmd, `'${JSON.stringify(l.args)}'`].join(" ");
 }
 
+async function identityDir(req: LaunchRequest, bin: string, name: string): Promise<string> {
+  const dirs = await identityDirectories(req, bin);
+  const dir = dirs.get(name);
+  if (dir === undefined) throw new Error(`unknown account ${name}; known: ${[...dirs.keys()].join(", ")}`);
+  return dir;
+}
+
 type Chosen = { account: ResolvedAccount; waitForPool?: boolean } | { stop: Failed };
 type OnAsk = (lane: ResolvedLane, d: Extract<Decision, { kind: "ask" }>) => Promise<Chosen>;
 
@@ -88,11 +95,9 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
     let account: ResolvedAccount;
     let waitForPool: boolean | undefined;
     let note: string | undefined;
+    let pinnedDir: string | undefined;
     if (req.accountName !== undefined) {
-      const known = [...(await identityDirectories(req, config.agentShimBin)).keys()];
-      if (!known.includes(req.accountName)) {
-        throw new Error(`unknown account ${req.accountName}; known: ${known.join(", ")}`);
-      }
+      pinnedDir = await identityDir(req, config.agentShimBin, req.accountName);
       account = { kind: "subscription", identity: req.accountName };
     } else if (!lane) {
       return fail([`no lane for ${cwd}`], 1);
@@ -114,6 +119,9 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
         ({ account, waitForPool } = c);
       }
     }
+    if (req.agent === "claude" && req.accountIndex !== undefined && req.accountName === undefined && account.kind === "subscription") {
+      pinnedDir = await identityDir(req, config.agentShimBin, account.identity);
+    }
     const launch = buildLaunch({
       lane,
       agent: req.agent,
@@ -121,7 +129,7 @@ export async function prepareLaunch(req: LaunchRequest, onAsk: OnAsk): Promise<P
       passthrough: req.passthrough,
       agentShimBin: config.agentShimBin,
       waitForPool,
-      pinned: req.accountName !== undefined || req.accountIndex !== undefined,
+      pinnedDir,
     });
     return { ok: true, lane, account, launch, stateDir, note };
   } catch (err) {
@@ -207,7 +215,7 @@ export async function run(req: LaunchRequest, spawnFn: SpawnFn = nodeSpawn, stde
   const child = spawnFn(p.launch.cmd, p.launch.args, {
     cwd: req.cwd,
     stdio: "inherit",
-    env: { ...req.env, ...p.launch.env },
+    env: { ...(p.launch.cmd === "claude" ? directEnv(req.env) : req.env), ...p.launch.env },
   });
   const onInt = () => child.kill("SIGINT");
   const onTerm = () => child.kill("SIGTERM");

@@ -102,14 +102,22 @@ describe("which", () => {
     expect(out.lines[0]).toBe("lane: alpha");
   });
 
-  it("--account number with a subscription launches @identity, not the pool", async () => {
+  it("--account number with a subscription runs claude in the identity folder, not the pool", async () => {
     writeLanes([alpha()]);
-    const out = await which(req({ accountIndex: 1, makeRunner: () => fakeRunner({}) }));
+    const list = ok(JSON.stringify([{ name: "alpha", directory: "/d/v" }]));
+    const out = await which(req({ accountIndex: 1, makeRunner: () => fakeRunner({ "identity list --json": list }) }));
     expect(out.lines).toEqual([
       "lane: alpha",
       "account: subscription alpha",
-      `command: agent-shim '["run","@alpha","--no-pause"]'`,
+      "command: CLAUDE_CONFIG_DIR=/d/v claude '[]'",
     ]);
+  });
+
+  it("--account number fails when agent-shim does not have the identity", async () => {
+    writeLanes([alpha()]);
+    const list = ok(JSON.stringify([{ name: "bravo", directory: "/d/b" }]));
+    const out = await which(req({ accountIndex: 1, makeRunner: () => fakeRunner({ "identity list --json": list }) }));
+    expect(out).toEqual({ exitCode: 1, lines: ["unknown account alpha; known: bravo"] });
   });
 
   it("--account name picks an agent-shim identity outside the lane", async () => {
@@ -118,7 +126,7 @@ describe("which", () => {
     const out = await which(req({ accountName: "bravo", makeRunner: () => fakeRunner({ "identity list --json": list }) }));
     expect(out.exitCode).toBe(0);
     expect(out.lines[1]).toBe("account: subscription bravo");
-    expect(out.lines[2]).toBe(`command: agent-shim '["run","@bravo","--no-pause"]'`);
+    expect(out.lines[2]).toBe("command: CLAUDE_CONFIG_DIR=/d/b claude '[]'");
   });
 
   it("--account with an unknown name lists the known identities", async () => {
@@ -147,7 +155,7 @@ describe("which", () => {
     const out = await which(req({ accountName: "bravo", makeRunner: () => fakeRunner({ "identity list --json": list }) }));
     expect(out).toEqual({
       exitCode: 0,
-      lines: ["lane: none", "account: subscription bravo", `command: agent-shim '["run","@bravo","--no-pause"]'`],
+      lines: ["lane: none", "account: subscription bravo", "command: CLAUDE_CONFIG_DIR=/d/b claude '[]'"],
     });
   });
 
@@ -177,6 +185,38 @@ describe("run", () => {
     const code = await run(req(), spawnFn as never, { write: () => true } as unknown as NodeJS.WriteStream);
     expect(code).toBe(1);
     expect(spawnFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("run environment", () => {
+  const quiet = { write: () => true } as unknown as NodeJS.WriteStream;
+  const child = () => nodeSpawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  const inherited = () => ({
+    LANESWAP_CONFIG: configPath,
+    HTTPS_PROXY: "http://127.0.0.1:1",
+    ANTHROPIC_CUSTOM_HEADERS: "x: 1",
+    CLAUDE_CODE_GATEWAY_HINT_HEADERS: "1",
+    AGENT_SHIM_INJECTED: "1",
+  });
+
+  it("does not pass an inherited agent-shim proxy to a direct claude", async () => {
+    writeLanes([alpha()]);
+    const list = ok(JSON.stringify([{ name: "bravo", directory: "/d/b" }]));
+    const spawnFn = vi.fn(child);
+    const r = req({ env: inherited(), accountName: "bravo", makeRunner: () => fakeRunner({ "identity list --json": list }) });
+    expect(await run(r, spawnFn as never, quiet)).toBe(0);
+    const [cmd, , opts] = spawnFn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(cmd).toBe("claude");
+    expect(opts.env).toEqual({ LANESWAP_CONFIG: configPath, CLAUDE_CONFIG_DIR: "/d/b" });
+  });
+
+  it("leaves the environment of a pool launch as it is", async () => {
+    writeLanes([alpha()]);
+    const spawnFn = vi.fn(child);
+    await run(req({ env: inherited() }), spawnFn as never, quiet);
+    const [cmd, , opts] = spawnFn.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(cmd).toBe("agent-shim");
+    expect(opts.env).toEqual(inherited());
   });
 });
 

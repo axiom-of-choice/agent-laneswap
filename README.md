@@ -29,6 +29,7 @@ To report a problem, [open an issue](https://github.com/axiom-of-choice/agent-la
 - A session cannot move from one agent to another. `laneswap handoff` writes a note and `laneswap pickup` starts claude, opencode or codex on it, but the conversation itself does not move. Codex has its own login per lane and no pool: laneswap does not move a Codex session to another account.
 - opencode lanes share one opencode login: laneswap only points `OPENCODE_CONFIG` at the lane's config, so the lane's accounts do not apply to opencode, and `laneswap usage` has no opencode row. Both are open gaps; contributions welcome.
 - `profile` accounts do not join the pool and do not get the lane's `skills`.
+- A pinned account (`run --account`, `resume`) runs without agent-shim, see [Commands](#commands).
 - A session started by an alias in a lane folder asks you to approve the lane's MCP servers; the `approve` setting only reaches `laneswap run`.
 - agent-shim switches accounts when one hits its limit. laneswap only reads the usage agent-shim has stored (`laneswap usage`) and warns before the limit; it does not call Anthropic itself.
 
@@ -291,13 +292,13 @@ Setup
 
 Launching
 
-- `laneswap run [--agent claude|opencode|codex] [--account <n>] [--ignore-budget]` launches the agent for the lane that owns this directory. `--account` takes an account number or an agent-shim identity name. `--ignore-budget` lets `--account` use a profile that is over its budget.
+- `laneswap run [--agent claude|opencode|codex] [--account <n>] [--ignore-budget]` launches the agent for the lane that owns this directory. `--account` takes an account number or an agent-shim identity name. A subscription picked this way runs `claude` directly, with `CLAUDE_CONFIG_DIR` set to the identity's folder, without agent-shim's proxy. So it has no failover and no `compact`, its stored usage is not updated, it gets no usage warning, and the lane's `skills` list, which agent-shim applies, is not applied at launch. `--ignore-budget` lets `--account` use a profile that is over its budget.
 - `laneswap which` takes the same flags and shows the agent, account and command that `run` would use.
 
 Sessions
 
 - `laneswap sessions list [--days <n>] [--stopped] [--here] [--all] [--json]` lists sessions of every account with their account, newest first. A device column follows the account: `local` for sessions first uploaded from this Mac, the Mac's name otherwise, `origin→last` when another Mac wrote the latest content, `?` when unknown. `--json` adds `device`, `lastDevice` and `local`. It reads `<stateDir>/session-devices.json`, which every sync refreshes.
-- `laneswap resume [text] [--account <name>] [--days <n>] [--yes] [--no-sync]` picks a session and an account and continues it from the right folder. In bucket mode it first syncs just that session (`laneswap sessions sync --session <id>`); if the sync fails it warns and continues with the local copy, and `--no-sync` skips it. A session running in the background (`claude --bg`) is stopped first, or opened with `claude attach`, as you choose.
+- `laneswap resume [text] [--account <name>] [--days <n>] [--yes] [--no-sync]` picks a session and an account and continues it from the right folder. It runs `claude` directly, as `run --account` does. In bucket mode it first syncs just that session (`laneswap sessions sync --session <id>`); if the sync fails it warns and continues with the local copy, and `--no-sync` skips it. A session running in the background (`claude --bg`) is stopped first, or opened with `claude attach`, as you choose.
 - `laneswap sessions init` creates the age key for the bucket. It never overwrites an existing key.
 - `laneswap sessions sync [--dry-run] [--quiet] [--timestamp] [--session <id>]` uploads and downloads transcripts. With `--session`, only that session's transcript (any profile) and its subagent folder are synced; every other entry in the bucket manifest and in the local state file stays as it was.
 - `laneswap sessions log [-n <lines>] [--config <path>]` prints the last lines (default 40) of `<stateDir>/sessions-sync.log`, the file the auto-sync LaunchAgent writes; `no sync log yet at <path>` when there is none.
